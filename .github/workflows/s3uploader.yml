@@ -1,1 +1,118 @@
+name: S3 Uploader
+
+on:
+  push:
+    # Cada cambio en main reinicia el bot con el código nuevo.
+    branches: [main]
+  schedule:
+    # Cada 6 horas. Cada ejecución mantiene el bot activo ~5,5 h.
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      show_link:
+        description: "Imprimir el enlace de invitación en el log (visible para quien pueda leer los logs)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Evita que dos ejecuciones usen la misma cuenta Delta Chat a la vez.
+# En un push, la ejecución nueva cancela la anterior para cargar el código nuevo.
+# En cron o manual, espera a que termine la ejecución activa.
+concurrency:
+  group: s3uploader-serve
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  serve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350   # límite de GitHub-hosted runners: 360 min
+    env:
+      # Carpeta de datos de Delta Chat (cuenta y claves). Se guarda en caché.
+      DC_CONFIG_DIR: ${{ github.workspace }}/.state/config
+      # Descargas temporales: fuera de .state para no cachear archivos grandes.
+      DOWNLOAD_PATH: ${{ runner.temp }}/downloads
+      BOT_NAME: S3 Uploader
+      BOT_STATUS: Sube tus archivos a S3 y te devuelve el enlace
+      LOG_LEVEL: info
+      # Cuenta Delta Chat del bot: secretos S3_EMAIL y S3_PASSWORD.
+      DC_ADDR: ${{ secrets.S3_EMAIL }}
+      DC_PASSWORD: ${{ secrets.S3_PASSWORD }}
+      # Opcional, variable del repositorio (no secreta): correos separados por coma.
+      # Vacío = cualquiera puede usar el bot.
+      ALLOWED_DC_ADDRS: ${{ vars.ALLOWED_DC_ADDRS }}
+      # Opcional, administradores extra: correos separados por coma.
+      ADMIN_DC_ADDRS: ${{ vars.ADMIN_DC_ADDRS }}
+
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restaurar estado de la cuenta
+        uses: actions/cache/restore@v4
+        with:
+          path: .state
+          key: s3uploader-state-${{ github.run_id }}-none
+          restore-keys: |
+            s3uploader-state-
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Inicializar cuenta (solo la primera vez)
+        run: |
+          mkdir -p .state "$DOWNLOAD_PATH"
+          if [ -f .state/initialized ]; then
+            echo "La cuenta ya estaba inicializada."
+            exit 0
+          fi
+          if [ -z "$DC_ADDR" ] || [ -z "$DC_PASSWORD" ]; then
+            echo "::error::Faltan los secretos S3_EMAIL y/o S3_PASSWORD."
+            exit 1
+          fi
+          python bot.py -c "$DC_CONFIG_DIR" init "$DC_ADDR" "$DC_PASSWORD"
+          touch .state/initialized
+
+      - name: Configurar perfil del bot
+        run: |
+          python bot.py -c "$DC_CONFIG_DIR" setprofile \
+            --name "$BOT_NAME" --status "$BOT_STATUS" --avatar assets/icon.png
+
+      - name: Mostrar enlace de invitación (solo si show_link está activo)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.show_link }}
+        run: |
+          echo "=== Enlace de invitación. Cualquiera que pueda leer este log puede usarlo. ==="
+          python bot.py -c "$DC_CONFIG_DIR" link
+          echo "=== Fin del enlace. Borra este run si el repositorio es público. ==="
+
+      - name: Ejecutar el bot
+        run: |
+          # Tras 330 min se envía SIGINT para cerrar limpiamente
+          # antes del límite del job. Si no termina, se fuerza a los 2 min.
+          set +e
+          timeout --signal=INT --kill-after=2m 330m \
+            python bot.py -c "$DC_CONFIG_DIR" --logging "$LOG_LEVEL" serve
+          code=$?
+          set -e
+          # 124 = tiempo agotado (esperado), 130 = interrumpido (esperado)
+          if [ "$code" -eq 124 ] || [ "$code" -eq 130 ] || [ "$code" -eq 0 ]; then
+            echo "Bot detenido de forma controlada (código $code)."
+            exit 0
+          fi
+          exit "$code"
+
+      - name: Guardar estado de la cuenta
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .state
+          key: s3uploader-state-${{ github.run_id }}-${{ github.run_attempt }}
 
