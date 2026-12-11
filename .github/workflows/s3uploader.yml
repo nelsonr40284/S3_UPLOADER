@@ -31,8 +31,8 @@ jobs:
     env:
       # Carpeta de datos de Delta Chat (cuenta y claves). Se guarda en caché.
       DC_CONFIG_DIR: ${{ github.workspace }}/.state/config
-      # Descargas temporales: fuera de .state para no cachear archivos grandes.
-      DOWNLOAD_PATH: ${{ runner.temp }}/downloads
+      # Descargas temporales: fuera de .state (que sí se cachea) para no guardar archivos grandes.
+      DOWNLOAD_PATH: ${{ github.workspace }}/.downloads
       BOT_NAME: S3 Uploader
       BOT_STATUS: Sube tus archivos a S3 y te devuelve el enlace
       LOG_LEVEL: info
@@ -115,4 +115,3 @@ jobs:
         with:
           path: .state
           key: s3uploader-state-${{ github.run_id }}-${{ github.run_attempt }}
-
