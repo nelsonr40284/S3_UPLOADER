@@ -1,0 +1,5 @@
+# S3 Uploader sin YouTube — Python 3.11+
+deltabot-cli>=9.1.0
+aiohttp>=3.10.0
+todus-sdk==1.10.2
+# Solo para S3 firmado: boto3>=1.35.0
