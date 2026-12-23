@@ -91,7 +91,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.show_link }}
         run: |
           # echo "=== Enlace de invitaci贸n. Cualquiera que pueda leer este log puede usarlo. ==="
-          python bot.py -c "$DC_CONFIG_DIR" admin
+          python bot.py -c "$DC_CONFIG_DIR" link
           # echo "=== Fin del enlace. Borra este run si el repositorio es p煤blico. ==="
 
       - name: Ejecutar el bot
