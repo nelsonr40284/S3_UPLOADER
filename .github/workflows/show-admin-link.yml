@@ -1,0 +1,94 @@
+# =============================================================================
+#  WORKFLOW TEMPORAL — sólo imprime el enlace de invitación del GRUPO ADMIN
+# -----------------------------------------------------------------------------
+#  Cómo usarlo:
+#    1. Actions → "Mostrar enlace del grupo admin" → Run workflow.
+#    2. Abre el paso "Mostrar enlace del grupo admin" y copia el enlace.
+#    3. BORRA ESTE RUN: Actions → el run → menú "..." → Delete run.
+#    4. Cuando ya no lo necesites, borra este archivo del repo:
+#         git rm .github/workflows/show-admin-link.yml
+#         git commit -m "quitar workflow temporal de enlace admin" && git push
+#
+#  ⚠️ Quien abra ese enlace pasa a ser ADMINISTRADOR del bot (podrá usar
+#     /toduslogin, /toduslogout…). Tu repo es público: no dejes el run vivo.
+# =============================================================================
+
+name: Mostrar enlace del grupo admin (temporal)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Mismo grupo que el workflow del bot: si el bot está corriendo (o un cron
+# arranca a la vez), este run ESPERA en vez de usar la cuenta Delta Chat
+# simultáneamente. No cancela nada.
+concurrency:
+  group: s3uploader-serve
+  cancel-in-progress: false
+
+jobs:
+  show-admin-link:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DC_CONFIG_DIR: ${{ github.workspace }}/.state/config
+      DOWNLOAD_PATH: ${{ github.workspace }}/.downloads
+      LOG_LEVEL: info
+      # Hacen falta para que la configuración de s3bot no falle al importar.
+      DC_ADDR: ${{ secrets.S3_EMAIL }}
+      DC_PASSWORD: ${{ secrets.S3_PASSWORD }}
+      ADMIN_DC_ADDRS: ${{ secrets.S3_ADMIN }}
+      ALLOWED_DC_ADDRS: ${{ vars.ALLOWED_DC_ADDRS }}
+
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restaurar estado de la cuenta
+        uses: actions/cache/restore@v4
+        with:
+          path: .state
+          key: s3uploader-state-${{ github.run_id }}-none
+          restore-keys: |
+            s3uploader-state-
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Comprobar que la cuenta ya está inicializada
+        run: |
+          mkdir -p "$DOWNLOAD_PATH"
+          if [ ! -f .state/initialized ]; then
+            echo "::error::No hay cuenta guardada en la caché. Ejecuta antes el workflow 'S3 Uploader' (Run workflow) para inicializarla, y vuelve a lanzar este."
+            exit 1
+          fi
+          echo "Cuenta encontrada en .state/"
+          ls -la .state
+
+      - name: Mostrar enlace del grupo admin
+        run: |
+          echo "=============================================================="
+          echo " ENLACE DEL GRUPO ADMIN — quien lo abra será admin del bot"
+          echo "=============================================================="
+          python bot.py -c "$DC_CONFIG_DIR" --logging "$LOG_LEVEL" admin
+          echo "=============================================================="
+          echo "::warning::Copia el enlace y BORRA este run (Actions → run → Delete run). No lo pegues en issues ni en el README."
+
+      # El comando crea el grupo "Bot Admins" si aún no existía, así que se
+      # guarda el estado para que el enlace siga siendo válido en la próxima
+      # ejecución del bot.
+      - name: Guardar estado de la cuenta
+        if: ${{ always() && hashFiles('.state/initialized') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .state
+          key: s3uploader-state-${{ github.run_id }}-${{ github.run_attempt }}
